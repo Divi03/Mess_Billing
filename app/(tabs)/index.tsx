@@ -1,6 +1,4 @@
-import Calendar from '@/components/Calendar';
-import { DailyMealsData, Item, Meal, useStore } from '@/utils/store';
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Alert,
   Button,
@@ -14,48 +12,52 @@ import {
   View,
 } from 'react-native';
 
+import Calendar from '@/components/Calendar';
+import { getFoodIcon } from '@/utils/getFoodIcon';
+import { DailyMealsData, Item, Meal, useStore } from '@/utils/store';
+
 const MEALS: Meal[] = ['breakfast', 'lunch', 'snack', 'dinner'];
 
 export default function HomeScreen() {
-  const {
-    catalog,
-    dailyMealsData,
-    addMealItem,
-  } = useStore();
+  const { catalog, dailyMealsData, addMealItem } = useStore();
 
   const [currentDate, setCurrentDate] = useState(new Date());
-  const [selectedMeal, setSelectedMeal] = useState<Meal | null>('breakfast');
+  const [selectedMeal, setSelectedMeal] = useState<Meal>('breakfast');
   const [selectedCatalogItemId, setSelectedCatalogItemId] = useState<number | null>(null);
 
   const [billModalVisible, setBillModalVisible] = useState(false);
-  const [billModalData, setBillModalData] = useState<{ date: string; meals: DailyMealsData[string] | null }>({
+  const [billModalData, setBillModalData] = useState<{
+    date: string;
+    meals: DailyMealsData[string] | null;
+  }>({
     date: '',
     meals: null,
   });
 
-
+  // Format date -> "YYYY-MM-DD"
   const formatDateKey = (date: Date) => {
-  const y = date.getFullYear();
-  const m = (date.getMonth() + 1).toString().padStart(2, '0');
-  const d = date.getDate().toString().padStart(2, '0');
-  return `${y}-${m}-${d}`;
+    const y = date.getFullYear();
+    const m = (date.getMonth() + 1).toString().padStart(2, '0');
+    const d = date.getDate().toString().padStart(2, '0');
+    return `${y}-${m}-${d}`;
   };
 
-const todayKey = formatDateKey(new Date());
-const dateKey = formatDateKey(currentDate);
+  const todayKey = formatDateKey(new Date());
+  const dateKey = formatDateKey(currentDate);
 
+  // Items already added for this meal on this date
+  const mealItems: Item[] = selectedMeal
+    ? dailyMealsData[dateKey]?.[selectedMeal] ?? []
+    : [];
 
-  // Get meal items for selected date & meal from global store
-  const mealItems = selectedMeal ? dailyMealsData[dateKey]?.[selectedMeal] ?? [] : [];
-
-
-  // Calculate total bill for current month so far
+  // Monthly bill total (sum of all meals this month)
   const totalBillForMonth = useMemo(() => {
     const now = new Date();
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
     const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
 
     let total = 0;
+
     for (const dateStr in dailyMealsData) {
       const date = new Date(dateStr);
       if (date >= monthStart && date <= monthEnd) {
@@ -66,18 +68,23 @@ const dateKey = formatDateKey(currentDate);
         }
       }
     }
+
     return total;
   }, [dailyMealsData]);
 
-  // Add selected catalog item to meal using store action
+  // Add the selected catalog item to today's selected meal
   const addSelectedCatalogItemToMeal = async () => {
     if (!selectedMeal) return;
+
     if (selectedCatalogItemId === null) {
       Alert.alert('Select item', 'Please select an item from the catalog.');
       return;
     }
 
-    const itemToAdd = catalog.find((item) => item.id === selectedCatalogItemId);
+    const itemToAdd = catalog.find(
+      (item) => item.id === selectedCatalogItemId
+    );
+
     if (!itemToAdd) {
       Alert.alert('Invalid item', 'Selected item not found in catalog.');
       return;
@@ -92,155 +99,194 @@ const dateKey = formatDateKey(currentDate);
     }
   };
 
-  // // Calendar onShowBill handler for past dates
-  // const handleShowBill = (date: Date) => {
-  //   const dateKey = date.toISOString().split('T')[0];
-  //   const meals = dailyMealsData[dateKey] || null;
-  //   if (!meals) {
-  //     Alert.alert('No data', `No meal data for ${dateKey}`);
-  //     return;
-  //   }
-  //   setBillModalData({ date: dateKey, meals });
-  //   setBillModalVisible(true);
-  // };
-
+  // When user taps an older date in the calendar, open bill modal
   const handleShowBill = (date: Date) => {
-  const dateKey = formatDateKey(date);  // Use local date string formatter here
-  const meals = dailyMealsData[dateKey] || null;
-  if (!meals) {
-    Alert.alert('No data', `No meal data for ${dateKey}`);
-    return;
-  }
-  setBillModalData({ date: dateKey, meals });
-  setBillModalVisible(true);
-};
+    const pastDateKey = formatDateKey(date);
+    const meals = dailyMealsData[pastDateKey] || null;
 
+    if (!meals) {
+      Alert.alert('No data', `No meal data for ${pastDateKey}`);
+      return;
+    }
 
-  // Helper: get total price for a meal's items
-  const getMealTotal = (items: Item[]) => items.reduce((sum, i) => sum + i.price, 0);
+    setBillModalData({ date: pastDateKey, meals });
+    setBillModalVisible(true);
+  };
 
-  // Catalog picker only shows if catalog has items
+  // Helper: total for a given meal's items
+  const getMealTotal = (items: Item[]) =>
+    items.reduce((sum, i) => sum + i.price, 0);
+
+  // Catalog picker block (only shown if catalog has items)
   const CatalogPicker = () => {
     if (catalog.length === 0) return null;
 
     return (
-      <View style={{ marginVertical: 12 }}>
-        <Text style={{ color: 'white', marginBottom: 6 }}>Select item from catalog:</Text>
-        <ScrollView style={{ maxHeight: 120, backgroundColor: '#1e1e1e', borderRadius: 4 }}>
-          {catalog.map((item) => (
+      <View style={{ marginTop: 16 }}>
+        <Text style={{ color: 'white', marginBottom: 8, fontWeight: '600' }}>
+          Select item from catalog:
+        </Text>
+
+        {catalog.map((item) => {
+          const icon = getFoodIcon(item.name);
+          const isSelected = selectedCatalogItemId === item.id;
+
+          return (
             <TouchableOpacity
               key={item.id}
               onPress={() => setSelectedCatalogItemId(item.id)}
               style={{
                 padding: 10,
-                backgroundColor: selectedCatalogItemId === item.id ? '#2e7d32' : 'transparent',
+                backgroundColor: isSelected ? '#2e7d32' : '#333',
+                borderRadius: 6,
+                marginBottom: 8,
               }}
             >
-              <Text style={{ color: 'white' }}>
-                {item.name} - ₹{item.price.toFixed(2)}
+              <Text style={{ color: 'white', fontSize: 16 }}>
+                {icon} {item.name} - ₹{item.price.toFixed(2)}
               </Text>
             </TouchableOpacity>
-          ))}
-        </ScrollView>
-        <Button title="Add Selected Item" onPress={addSelectedCatalogItemToMeal} color="#2e7d32" />
+          );
+        })}
+
+        <Button
+          title="Add to meal"
+          onPress={addSelectedCatalogItemToMeal}
+          color="#2e7d32"
+        />
       </View>
     );
   };
 
   return (
-    <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-      <ScrollView style={styles.container}>
-        {/* Total bill for current month */}
-        <View style={styles.totalBillContainer}>
-          <Text style={styles.totalBillText}>
-            Total Bill This Month: ₹{totalBillForMonth.toFixed(2)}
-          </Text>
-        </View>
+    <View style={styles.container}>
+      {/* Total bill for current month */}
+      <View style={styles.totalBillContainer}>
+        <Text style={styles.totalBillText}>
+          Total Bill This Month: ₹{totalBillForMonth.toFixed(2)}
+        </Text>
+      </View>
 
-        {/* Calendar */}
-        <Calendar currentDate={currentDate} setCurrentDate={setCurrentDate} onShowBill={handleShowBill} />
+      {/* Calendar */}
+      <Calendar
+        currentDate={currentDate}
+        setCurrentDate={setCurrentDate}
+        onShowBill={handleShowBill}
+      />
 
-        {/* Meal tabs only for today */}
-        {dateKey === todayKey && (
-          <View style={styles.mealTabs}>
-            {MEALS.map((meal) => (
-              <TouchableOpacity
-                key={meal}
-                style={[styles.mealTab, selectedMeal === meal && styles.mealTabSelected]}
-                onPress={() => setSelectedMeal(meal)}
+      {/* Meal tabs only for TODAY (breakfast / lunch / snack / dinner) */}
+      {dateKey === todayKey && (
+        <View style={styles.mealTabs}>
+          {MEALS.map((meal) => (
+            <TouchableOpacity
+              key={meal}
+              onPress={() => setSelectedMeal(meal)}
+              style={[
+                styles.mealTab,
+                selectedMeal === meal && styles.mealTabSelected,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.mealTabText,
+                  selectedMeal === meal && styles.mealTabTextSelected,
+                ]}
               >
-                <Text style={[styles.mealTabText, selectedMeal === meal && styles.mealTabTextSelected]}>
-                  {meal.charAt(0).toUpperCase() + meal.slice(1)}
+                {meal.charAt(0).toUpperCase() + meal.slice(1)}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+
+      {/* Meal detail + Catalog Picker (today only, for selected meal) */}
+      {selectedMeal && dateKey === todayKey && (
+        <View style={styles.mealDetail}>
+          <Text style={styles.mealTitle}>
+            Add Items for{' '}
+            {selectedMeal.charAt(0).toUpperCase() + selectedMeal.slice(1)}
+          </Text>
+
+          {/* Already added items */}
+          {mealItems.length > 0 && (
+            <View style={{ marginBottom: 12 }}>
+              <Text style={{ color: '#2e7d32', fontWeight: '600' }}>
+                Current Items:
+              </Text>
+
+              {mealItems.map((item: Item, index: number) => (
+                <Text
+                  key={`${item.id}-${index}`}
+                  style={{ color: 'white', marginTop: 4 }}
+                >
+                  {getFoodIcon(item.name)} {item.name} - ₹
+                  {item.price.toFixed(2)}
                 </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        )}
+              ))}
+            </View>
+          )}
 
-        {/* Meal detail + Catalog Picker only if selectedMeal and today */}
-        {selectedMeal && dateKey === todayKey && (
-          <View style={styles.mealDetail}>
-            <Text style={styles.mealTitle}>
-              Add Items for {selectedMeal.charAt(0).toUpperCase() + selectedMeal.slice(1)}
-            </Text>
+          {/* Catalog picker (choose + add) */}
+          <CatalogPicker />
+        </View>
+      )}
 
-            <CatalogPicker />
-
-            {/* Show added items for this meal */}
-            {mealItems.length > 0 && (
-              <View style={{ marginTop: 12 }}>
-                <Text style={{ color: 'white', fontWeight: '600', marginBottom: 6 }}>Current Items:</Text>
-                {mealItems.map((item: Item, index: number) => (
-                  <Text key={`${item.id}-${index}`} style={{ color: 'white', marginVertical: 2 }}>
-                    {item.name} - ₹{item.price.toFixed(2)}
-                  </Text>
-                ))}
-              </View>
-            )}
-          </View>
-        )}
-
-        {/* Bill modal */}
-        <Modal
-          visible={billModalVisible}
-          transparent
-          animationType="slide"
-          onRequestClose={() => setBillModalVisible(false)}
-        >
+      {/* Bill modal for past dates */}
+      <Modal
+        visible={billModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setBillModalVisible(false)}
+      >
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
           <View style={styles.modalBackground}>
             <View style={styles.modalContent}>
-              <Text style={styles.modalTitle}>Bill for {billModalData.date}</Text>
+              <Text style={styles.modalTitle}>
+                Bill for {billModalData.date}
+              </Text>
+
               {billModalData.meals ? (
-                MEALS.map((meal) => {
-                  const items = billModalData.meals?.[meal] ?? [];
-                  if (items.length === 0) return null;
-                  return (
-                    <View key={meal} style={{ marginBottom: 12 }}>
-                      <Text style={styles.modalMealTitle}>
-                        {meal.charAt(0).toUpperCase() + meal.slice(1)} (₹
-                        {getMealTotal(items).toFixed(2)})
-                      </Text>
-                      {items.map((item) => (
-                        <Text key={item.id} style={styles.modalItemText}>
-                          {item.name} - ₹{item.price.toFixed(2)}
+                <ScrollView>
+                  {MEALS.map((meal) => {
+                    const items = billModalData.meals?.[meal] ?? [];
+                    if (items.length === 0) return null;
+
+                    return (
+                      <View key={meal} style={{ marginBottom: 12 }}>
+                        <Text style={styles.modalMealTitle}>
+                          {meal.charAt(0).toUpperCase() + meal.slice(1)} (
+                          ₹ {getMealTotal(items).toFixed(2)})
                         </Text>
-                      ))}
-                    </View>
-                  );
-                })
+
+                        {items.map((item, idx) => (
+                          <Text
+                            key={`${item.id}-${idx}`}
+                            style={styles.modalItemText}
+                          >
+                            {getFoodIcon(item.name)} {item.name} - ₹
+                            {item.price.toFixed(2)}
+                          </Text>
+                        ))}
+                      </View>
+                    );
+                  })}
+                </ScrollView>
               ) : (
-                <Text style={{ color: '#ccc' }}>No meals found.</Text>
+                <Text style={{ color: 'white' }}>No meals found.</Text>
               )}
-              <Button
-                title="Close"
-                onPress={() => setBillModalVisible(false)}
-                color="#2e7d32"
-              />
+
+              <View style={{ marginTop: 16 }}>
+                <Button
+                  title="Close"
+                  onPress={() => setBillModalVisible(false)}
+                  color="#2e7d32"
+                />
+              </View>
             </View>
           </View>
-        </Modal>
-      </ScrollView>
-    </TouchableWithoutFeedback>
+        </TouchableWithoutFeedback>
+      </Modal>
+    </View>
   );
 }
 
@@ -305,12 +351,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#333',
     padding: 20,
     borderRadius: 8,
+    maxHeight: '80%',
   },
   modalTitle: {
     fontSize: 20,
     fontWeight: 'bold',
     marginBottom: 12,
     color: 'white',
+    textAlign: 'center',
   },
   modalMealTitle: {
     fontWeight: '600',
@@ -320,5 +368,6 @@ const styles = StyleSheet.create({
   modalItemText: {
     color: 'white',
     marginLeft: 12,
+    marginBottom: 4,
   },
 });
